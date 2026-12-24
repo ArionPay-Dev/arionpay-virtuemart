@@ -6,7 +6,7 @@ For VirtueMart 4 on Joomla 4 or 5 (VirtueMart itself does not run on Joomla 6 ye
 
 ## Install
 
-1. Joomla admin: *System > Install > Extensions*, upload `plg_vmpayment_arionpay-1.0.0.zip`.
+1. Joomla admin: *System > Install > Extensions*, upload `plg_vmpayment_arionpay-1.0.1.zip`.
 2. *VirtueMart > Payment Methods > New*: name it (for example "Crypto (Bitcoin, USDT and more)"), set **Published** to Yes, choose **VM Payment - ArionPay** and **Save**.
 3. Open the **Configuration** tab of the method and fill in:
 
@@ -44,6 +44,10 @@ The statuses are settings of the method (**Order status while waiting** and **Or
 - Refunds are made from your own wallet; then set the order to Refunded by hand.
 - The plugin sends ArionPay the order number, amount, currency and shop name. It does not send the customer's name or email.
 - VirtueMart 4.8.2 with the "bs3" layout setting is missing one of its own order-page files. If your order page shows an error, set *VirtueMart > Configuration > Templates* to Bootstrap 5.
+
+## Changes
+
+- **1.0.1** (security): a TEST invoice, which anyone can pay with pretend money, no longer marks an order paid once the plugin is in live mode, even an order placed while it was still in test mode (by webhook or when the customer comes back from the payment page). Also: in test mode, payments of test invoices are confirmed by the webhook again. Since ArionPay 2.0.78 their webhooks carry `"test": true`, and the plugin took them for "Send test webhook" events and ignored them.
 
 ## Build from source
 

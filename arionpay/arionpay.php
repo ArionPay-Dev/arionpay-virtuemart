@@ -136,6 +136,10 @@ class plgVmPaymentArionpay extends vmPSPlugin
         if (!$row) {
             throw new \RuntimeException('No payment row for order ' . $orderNumber);
         }
+        if ($this->testOrderInLiveMode($row, $method)) {
+            // A test invoice can be paid with pretend money: once the shop is live, a test-mode order gets no payment page.
+            throw new \RuntimeException('Order ' . $orderNumber . ' was placed in test mode and this payment method is now in live mode.');
+        }
         $client = $this->client($method);
         $attempt = max(1, (int) $row->arionpay_attempt);
         if (!empty($row->arionpay_invoice_id)) {
@@ -209,9 +213,13 @@ class plgVmPaymentArionpay extends vmPSPlugin
         } catch (\Throwable $e) {
             $read = ['status' => 'unknown'];
         }
-        if ($read['status'] === 'paid') {
-            $this->confirmPaid($method, $orderNumber, $read, 'signed read on return');
+        $testInLive = $this->testOrderInLiveMode($row, $method);
+        if ($read['status'] === 'paid' && $this->confirmPaid($method, $orderNumber, $read, 'signed read on return') === 'test_in_live') {
+            $html = '<p>' . vmText::sprintf('VMPAYMENT_ARIONPAY_RETURN_NOT_PAID', $safeNumber) . '</p>';
+        } elseif ($read['status'] === 'paid') {
             $html = '<p>' . vmText::sprintf('VMPAYMENT_ARIONPAY_RETURN_PAID', $safeNumber) . '</p>';
+        } elseif ($testInLive) {
+            $html = '<p>' . vmText::sprintf('VMPAYMENT_ARIONPAY_RETURN_NOT_PAID', $safeNumber) . '</p>';
         } elseif (in_array($read['status'], self::OPEN, true)) {
             $html = '<p>' . vmText::sprintf('VMPAYMENT_ARIONPAY_RETURN_PENDING', $safeNumber) . '</p>';
         } else {
@@ -283,7 +291,9 @@ class plgVmPaymentArionpay extends vmPSPlugin
             $this->logInfo('ArionPay webhook refused: ' . $e->getMessage(), 'warning');
             $this->respond(401, ['error' => 'invalid signature']);
         }
-        if (\ArionPay\Webhook::isTestEvent($event)) {
+        // "Send test webhook" events (ids evt_test_... and inv_test_...) never touch an order. Not the top-level "test" flag:
+        // since ArionPay 2.0.78 real events of test invoices carry it too, and in test mode those still confirm the order.
+        if (strpos((string) $event['id'], 'evt_test_') === 0 || strpos((string) ($event['data']['invoice']['id'] ?? ''), 'inv_test_') === 0) {
             $this->logInfo('ArionPay test webhook received (' . $event['type'] . '). Nothing changed.', 'message');
             $this->respond(200, ['received' => true, 'test' => true]);
         }
@@ -312,7 +322,7 @@ class plgVmPaymentArionpay extends vmPSPlugin
 
     /**
      * Confirm the order for a paid ArionPay invoice. Safe to call many times (under a database lock). Returns
-     * confirmed | duplicate | already_done | mismatch | not_waiting | locked.
+     * confirmed | duplicate | already_done | mismatch | not_waiting | locked | test_in_live.
      */
     private function confirmPaid($method, $orderNumber, array $invoice, $source)
     {
@@ -325,6 +335,12 @@ class plgVmPaymentArionpay extends vmPSPlugin
                 $this->noteOnce($row, 'mismatch-' . ($invoice['id'] ?? ''), 'ArionPay invoice ' . ($invoice['id'] ?? '') . ' is paid, but its amount or currency does not match this order. NOT confirmed: check it in your ArionPay dashboard.');
             }
             return 'mismatch';
+        }
+        if (!empty($invoice['test']) && !$this->isTest($this->orderMethod($row, $method))) {
+            // Anyone can pay a test invoice with pretend money on its checkout page: in live mode it never confirms an
+            // order, even one placed while the shop was still in test mode (webhook and return page alike).
+            $this->noteOnce($row, 'test-in-live-' . ($invoice['id'] ?? ''), 'ArionPay invoice ' . ($invoice['id'] ?? '') . ' is a TEST invoice (paid with pretend money, no real payment). This payment method is now in live mode, so the order was NOT confirmed.');
+            return 'test_in_live';
         }
         $db = JFactory::getDbo();
         $lock = 'vm_arionpay_' . (int) $row->virtuemart_order_id;
@@ -374,8 +390,21 @@ class plgVmPaymentArionpay extends vmPSPlugin
         $base = trim((string) $method->base_url);
         return new \ArionPay\Client(trim((string) $method->api_key), trim((string) $method->api_secret), [
             'baseUrl' => $base !== '' ? $base : \ArionPay\Client::DEFAULT_BASE_URL,
-            'appInfo' => 'virtuemart/' . (defined('VM_VERSION') ? VM_VERSION : (class_exists('vmVersion') ? vmVersion::$RELEASE : '?')) . ' arionpay-vm/1.0.0',
+            'appInfo' => 'virtuemart/' . (defined('VM_VERSION') ? VM_VERSION : (class_exists('vmVersion') ? vmVersion::$RELEASE : '?')) . ' arionpay-vm/1.0.1',
         ]);
+    }
+
+    /** The order's own ArionPay payment method (its settings decide test or live), else the one given. */
+    private function orderMethod($row, $method)
+    {
+        $own = $row ? $this->getVmPluginMethod((int) $row->virtuemart_paymentmethod_id) : null;
+        return $own ?: $method;
+    }
+
+    /** True for an order placed in test mode whose payment method is now in live mode. */
+    private function testOrderInLiveMode($row, $method)
+    {
+        return $row && (bool) $row->arionpay_test && !$this->isTest($this->orderMethod($row, $method));
     }
 
     private function isTest($method)

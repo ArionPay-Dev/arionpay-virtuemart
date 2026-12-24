@@ -6,7 +6,7 @@ For VirtueMart 4 on Joomla 4 or 5 (VirtueMart itself does not run on Joomla 6 ye
 
 ## Install
 
-1. Joomla admin: *System > Install > Extensions*, upload `plg_vmpayment_arionpay-1.0.0.zip`.
+1. Joomla admin: *System > Install > Extensions*, upload `plg_vmpayment_arionpay-1.0.1.zip`.
 2. *VirtueMart > Payment Methods > New*: name it (for example "Crypto (Bitcoin, USDT and more)"), set **Published** to Yes, choose **VM Payment - ArionPay** and **Save**.
 3. Open the **Configuration** tab of the method and fill in:
 
